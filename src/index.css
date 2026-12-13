@@ -1,0 +1,47 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.safe-pt {
+  padding-top: max(env(safe-area-inset-top), 12px);
+}
+
+.safe-pb {
+  padding-bottom: max(env(safe-area-inset-bottom), 12px);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Smooth Tomato-style paginated multi-column text flow */
+.vlr-paged-columns {
+  height: 100%;
+  column-fill: auto;
+  will-change: transform;
+}
+
+.vlr-paged-columns p {
+  margin-top: 0;
+  word-break: break-word;
+  text-align: justify;
+  text-justify: inter-ideograph;
+}

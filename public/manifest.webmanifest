@@ -1,0 +1,19 @@
+{
+  "name": "叙事经纬 · 随身阅读器",
+  "short_name": "叙事经纬",
+  "description": "Verloom 配套极简番茄翻页阅读器，直连 Google Drive 只读缓存",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F4F2EE",
+  "theme_color": "#F4F2EE",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
