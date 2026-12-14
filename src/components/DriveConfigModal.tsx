@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   Check,
   ChevronDown,
@@ -7,14 +7,24 @@ import {
   Copy,
   ExternalLink,
   HelpCircle,
+  Loader2,
+  RefreshCw,
   ShieldCheck,
+  Sparkles,
   X
 } from 'lucide-react'
-import type { DriveSyncConfig } from '../types/reader'
+import { APP_BUILD_ID, APP_VERSION } from '../services/hotUpdate'
+import type { DriveSyncConfig, RemoteVersionInfo } from '../types/reader'
 
 interface DriveConfigModalProps {
   open: boolean
   config: DriveSyncConfig
+  availableUpdate: RemoteVersionInfo | null
+  checkingUpdate: boolean
+  updateStatusMsg: string | null
+  applyingUpdate: boolean
+  onCheckUpdate: () => void
+  onApplyHotUpdate: () => void
   onSave: (next: DriveSyncConfig, triggerSyncAfter: boolean) => void
   onClose: () => void
 }
@@ -22,6 +32,12 @@ interface DriveConfigModalProps {
 export const DriveConfigModal: React.FC<DriveConfigModalProps> = ({
   open,
   config,
+  availableUpdate,
+  checkingUpdate,
+  updateStatusMsg,
+  applyingUpdate,
+  onCheckUpdate,
+  onApplyHotUpdate,
   onSave,
   onClose
 }) => {
@@ -29,6 +45,13 @@ export const DriveConfigModal: React.FC<DriveConfigModalProps> = ({
   const [syncFolderName, setSyncFolderName] = useState(config.syncFolderName || 'VerloomSync')
   const [showGuide, setShowGuide] = useState(!config.clientId)
   const [copiedOrigin, setCopiedOrigin] = useState(false)
+
+  useEffect(() => {
+    if (open) {
+      setClientId(config.clientId)
+      setSyncFolderName(config.syncFolderName || 'VerloomSync')
+    }
+  }, [open, config.clientId, config.syncFolderName])
 
   if (!open) return null
 
@@ -60,9 +83,9 @@ export const DriveConfigModal: React.FC<DriveConfigModalProps> = ({
               <Cloud className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold">连接 Google Drive（只读同步）</h2>
+              <h2 className="text-sm font-bold">同步配置与热更新中心</h2>
               <p className="text-[11px] text-slate-500">
-                自动读取 VerloomSync 目录并离线缓存到手机
+                直连 Google Drive 只读同步 · 支持免重装一键热更新
               </p>
             </div>
           </div>
@@ -77,6 +100,75 @@ export const DriveConfigModal: React.FC<DriveConfigModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
+          {/* Hot Update Panel */}
+          <div className="rounded-2xl border border-amber-200/80 bg-amber-50/70 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 shrink-0 text-amber-600" />
+                <div>
+                  <div className="font-bold text-slate-900">
+                    当前版本 v{APP_VERSION}
+                  </div>
+                  <div className="font-mono text-[10px] text-slate-500">
+                    构建号：{APP_BUILD_ID}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={checkingUpdate || applyingUpdate}
+                onClick={onCheckUpdate}
+                className="flex items-center gap-1 rounded-full border border-amber-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-amber-800 active:scale-95 disabled:opacity-50"
+              >
+                {checkingUpdate ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3 w-3" />
+                )}
+                <span>{checkingUpdate ? '检查中' : '检查更新'}</span>
+              </button>
+            </div>
+
+            {availableUpdate ? (
+              <div className="mt-3 rounded-xl bg-white p-3 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-amber-800">
+                    发现新版本 v{availableUpdate.version}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={applyingUpdate}
+                    onClick={onApplyHotUpdate}
+                    className="rounded-full bg-[#18191C] px-3 py-1 text-[11px] font-bold text-amber-300 active:scale-95 disabled:opacity-60"
+                  >
+                    {applyingUpdate ? '更新中…' : '立即热更新'}
+                  </button>
+                </div>
+                {availableUpdate.notes && (
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">
+                    {availableUpdate.notes}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-slate-600">
+                <span>
+                  {updateStatusMsg || '推送改动到 GitHub 后点检查更新即可秒级热更，免重装、不丢书。'}
+                </span>
+                <button
+                  type="button"
+                  disabled={applyingUpdate}
+                  onClick={onApplyHotUpdate}
+                  className="shrink-0 font-semibold text-amber-700 underline active:opacity-70"
+                >
+                  {applyingUpdate ? '刷新中…' : '强制刷新'}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Drive Read-Only Notice */}
           <div className="flex items-start gap-2 rounded-2xl border border-emerald-200/80 bg-emerald-50/75 p-3 text-emerald-900">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
             <div className="leading-relaxed">
@@ -88,7 +180,7 @@ export const DriveConfigModal: React.FC<DriveConfigModalProps> = ({
           <div className="space-y-3">
             <div>
               <label className="mb-1.5 block font-semibold text-slate-700">
-                Google OAuth Client ID（只需填一次，永久记住）
+                Google OAuth Client ID（只需填一次，热更新后永久保留）
               </label>
               <input
                 type="text"
@@ -173,7 +265,7 @@ export const DriveConfigModal: React.FC<DriveConfigModalProps> = ({
                     左侧进 <strong>Google Auth Platform → 受众 (Audience)</strong>：选 <strong>External</strong>，在 <strong>Test users</strong> 添加你自己的 Gmail 邮箱（自用免审核）。
                   </li>
                   <li>
-                    左侧进 <strong>客户端 (Clients) → 创建客户端 → Web 应用</strong>，在 <strong>已获授权的 JavaScript 来源</strong> 粘贴上方网址（如手机用线上地址，就填线上域名）。
+                    左侧进 <strong>客户端 (Clients) → 创建客户端 → Web 应用</strong>，在 <strong>已获授权的 JavaScript 来源</strong> 粘贴上方网址。
                   </li>
                   <li>
                     复制生成的 <code className="font-mono">.apps.googleusercontent.com</code> 粘贴到上方输入框即可。
@@ -189,7 +281,13 @@ export const DriveConfigModal: React.FC<DriveConfigModalProps> = ({
           <button
             type="button"
             onClick={() =>
-              onSave({ clientId: clientId.trim(), syncFolderName: syncFolderName.trim() || 'VerloomSync' }, false)
+              onSave(
+                {
+                  clientId: clientId.trim(),
+                  syncFolderName: syncFolderName.trim() || 'VerloomSync'
+                },
+                false
+              )
             }
             className="flex-1 rounded-full border border-slate-200 bg-white py-2.5 text-xs font-semibold text-slate-700 active:bg-slate-50"
           >
@@ -199,7 +297,13 @@ export const DriveConfigModal: React.FC<DriveConfigModalProps> = ({
             type="button"
             disabled={!clientId.trim()}
             onClick={() =>
-              onSave({ clientId: clientId.trim(), syncFolderName: syncFolderName.trim() || 'VerloomSync' }, true)
+              onSave(
+                {
+                  clientId: clientId.trim(),
+                  syncFolderName: syncFolderName.trim() || 'VerloomSync'
+                },
+                true
+              )
             }
             className="flex-[1.4] rounded-full bg-[#18191C] py-2.5 text-xs font-semibold text-amber-300 shadow-sm active:opacity-90 disabled:opacity-40"
           >

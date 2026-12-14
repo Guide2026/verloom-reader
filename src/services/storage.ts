@@ -12,9 +12,9 @@ const DB_VERSION = 1
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   paperTheme: 'tomato',
   turnMode: 'paged',
-  fontSize: 19,
-  lineHeight: 1.9,
-  paragraphGap: 14,
+  fontSize: 20,
+  lineHeight: 1.88,
+  paragraphGap: 18,
   indentFirstLine: true,
   fontFamily: 'sans'
 }

@@ -33,6 +33,12 @@ interface ReaderScreenProps {
   onBack: () => void
 }
 
+interface BatteryManagerLike {
+  level: number
+  addEventListener?: (type: string, listener: () => void) => void
+  removeEventListener?: (type: string, listener: () => void) => void
+}
+
 export const PAPER_THEMES: Record<
   PaperTheme,
   {
@@ -47,11 +53,21 @@ export const PAPER_THEMES: Record<
   }
 > = {
   tomato: {
-    label: '番茄米黄',
+    label: '番茄羊皮',
+    bg: '#E8E3CF',
+    ink: '#1E1B16',
+    muted: '#8E8875',
+    hudBg: 'rgba(236,231,212,0.97)',
+    hudBorder: 'rgba(30,27,22,0.09)',
+    swatch: '#E8E3CF',
+    isDark: false
+  },
+  cream: {
+    label: '暖米纸',
     bg: '#F5EFE2',
     ink: '#2B251D',
-    muted: 'rgba(43,37,29,0.48)',
-    hudBg: 'rgba(250,247,240,0.96)',
+    muted: 'rgba(43,37,29,0.50)',
+    hudBg: 'rgba(250,247,240,0.97)',
     hudBorder: 'rgba(43,37,29,0.08)',
     swatch: '#F5EFE2',
     isDark: false
@@ -60,18 +76,18 @@ export const PAPER_THEMES: Record<
     label: '纯净晨纸',
     bg: '#FAF9F6',
     ink: '#1C1E22',
-    muted: 'rgba(28,30,34,0.45)',
-    hudBg: 'rgba(255,255,255,0.96)',
+    muted: 'rgba(28,30,34,0.46)',
+    hudBg: 'rgba(255,255,255,0.97)',
     hudBorder: 'rgba(15,23,42,0.08)',
     swatch: '#FFFFFF',
     isDark: false
   },
   sage: {
     label: '松烟护眼',
-    bg: '#E4EFE3',
+    bg: '#E0ECE0',
     ink: '#1E2E22',
-    muted: 'rgba(30,46,34,0.48)',
-    hudBg: 'rgba(235,244,234,0.96)',
+    muted: '#6E8372',
+    hudBg: 'rgba(229,240,229,0.97)',
     hudBorder: 'rgba(30,46,34,0.09)',
     swatch: '#DCEAD9',
     isDark: false
@@ -80,8 +96,8 @@ export const PAPER_THEMES: Record<
     label: '曜石夜间',
     bg: '#121417',
     ink: '#C9CED8',
-    muted: 'rgba(201,206,216,0.45)',
-    hudBg: 'rgba(24,26,31,0.96)',
+    muted: 'rgba(201,206,216,0.46)',
+    hudBg: 'rgba(24,26,31,0.97)',
     hudBorder: 'rgba(255,255,255,0.09)',
     swatch: '#181A1F',
     isDark: true
@@ -104,7 +120,6 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
   onSaveProgress,
   onBack
 }) => {
-  // Flatten all chapters in reading order
   const flatChapters = useMemo<ReaderChapterEntry[]>(() => {
     const list: ReaderChapterEntry[] = []
     for (const v of book.volumes) {
@@ -125,17 +140,23 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
   const [chapterData, setChapterData] = useState<CachedChapterContent | null>(null)
   const [loadingChapter, setLoadingChapter] = useState(true)
 
-  // Paginated viewport state
-  const viewportRef = useRef<HTMLDivElement | null>(null)
+  // Drift-free paginated viewport state
+  const viewportMeasureRef = useRef<HTMLDivElement | null>(null)
   const columnsRef = useRef<HTMLDivElement | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
-  const [viewportWidth, setViewportWidth] = useState(375)
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? Math.max(240, Math.floor(window.innerWidth - 48)) : 340
+  )
+  const [pageStride, setPageStride] = useState<number>(() =>
+    typeof window !== 'undefined'
+      ? Math.max(240, Math.floor(window.innerWidth - 48)) + COLUMN_GAP
+      : 372
+  )
   const [pageIndex, setPageIndex] = useState(initialProgress?.pageIndex || 0)
   const [totalPages, setTotalPages] = useState(1)
   const [dragOffsetX, setDragOffsetX] = useState(0)
   const [isDragging, setIsDragging] = useState(false)
 
-  // Pending jump helper ('last' when turning backwards into previous chapter!)
   const pendingPageTargetRef = useRef<'first' | 'last' | number>(initialProgress?.pageIndex || 0)
   const lastLightThemeRef = useRef<PaperTheme>(
     settings.paperTheme === 'midnight' ? 'tomato' : settings.paperTheme
@@ -148,6 +169,7 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
   const [clockText, setClockText] = useState(() =>
     new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
   )
+  const [batteryPct, setBatteryPct] = useState<number | null>(null)
 
   // Touch gesture tracking
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null)
@@ -156,12 +178,41 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
   const currentChapterMeta = flatChapters[chapterIndex] || null
   const theme = PAPER_THEMES[settings.paperTheme] || PAPER_THEMES.tomato
 
-  // Clock updater for Tomato-style bottom status line
+  // Clock updater
   useEffect(() => {
     const timer = window.setInterval(() => {
       setClockText(new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }))
     }, 30_000)
     return () => window.clearInterval(timer)
+  }, [])
+
+  // Optional native battery indicator (Tomato-style minimal footer icon on supported devices)
+  useEffect(() => {
+    let mounted = true
+    let batteryObj: BatteryManagerLike | null = null
+    const handleLevel = () => {
+      if (mounted && batteryObj) {
+        setBatteryPct(Math.round(Math.max(0, Math.min(1, batteryObj.level)) * 100))
+      }
+    }
+    const navWithBattery = navigator as Navigator & {
+      getBattery?: () => Promise<BatteryManagerLike>
+    }
+    if (typeof navWithBattery.getBattery === 'function') {
+      navWithBattery
+        .getBattery()
+        .then((bat) => {
+          if (!mounted) return
+          batteryObj = bat
+          handleLevel()
+          bat.addEventListener?.('levelchange', handleLevel)
+        })
+        .catch(() => {})
+    }
+    return () => {
+      mounted = false
+      batteryObj?.removeEventListener?.('levelchange', handleLevel)
+    }
   }, [])
 
   // Load chapter text from local IndexedDB
@@ -197,17 +248,39 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
     [chapterData?.body]
   )
 
-  // Measure viewport & compute exact totalPages whenever chapter, settings, or screen size changes
-  const recomputePagination = useCallback(() => {
-    const vp = viewportRef.current
-    const cols = columnsRef.current
-    if (!vp || !cols || settings.turnMode !== 'paged') return
+  // Step 1: Sync exact integer page width from outer padded measure container
+  const syncViewportWidth = useCallback(() => {
+    const measureEl = viewportMeasureRef.current
+    if (!measureEl || settings.turnMode !== 'paged') return
+    const measured = Math.max(240, Math.floor(measureEl.getBoundingClientRect().width))
+    setViewportWidth((prev) => (prev === measured ? prev : measured))
+  }, [settings.turnMode])
 
-    const w = Math.max(240, Math.floor(vp.clientWidth))
-    setViewportWidth(w)
-    const stride = w + COLUMN_GAP
-    // scrollWidth includes all columns plus gaps
-    const rawPages = Math.max(1, Math.round((cols.scrollWidth + COLUMN_GAP) / stride))
+  // Step 2: Recompute totalPages & self-calibrating subpixel-exact column stride
+  const recomputePagination = useCallback(() => {
+    const measureEl = viewportMeasureRef.current
+    const cols = columnsRef.current
+    if (!measureEl || !cols || settings.turnMode !== 'paged') return
+
+    const exactW = Math.max(240, Math.floor(measureEl.getBoundingClientRect().width))
+    if (exactW !== viewportWidth) {
+      setViewportWidth(exactW)
+      return
+    }
+
+    const nominalStride = exactW + COLUMN_GAP
+    const rawPages = Math.max(1, Math.round((cols.scrollWidth + COLUMN_GAP) / nominalStride))
+
+    // Self-calibrate against browser DPR rounding so page 20/50/200 NEVER drifts or clips!
+    let calibratedStride = nominalStride
+    if (rawPages > 1) {
+      const derived = (cols.scrollWidth + COLUMN_GAP) / rawPages
+      if (Math.abs(derived - nominalStride) < 4) {
+        calibratedStride = derived
+      }
+    }
+
+    setPageStride(calibratedStride)
     setTotalPages(rawPages)
 
     const target = pendingPageTargetRef.current
@@ -220,35 +293,40 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
       setPageIndex(Math.max(0, Math.min(target, rawPages - 1)))
       pendingPageTargetRef.current = 'first'
     }
-  }, [settings.turnMode])
+  }, [settings.turnMode, viewportWidth])
 
   useLayoutEffect(() => {
     if (settings.turnMode !== 'paged' || loadingChapter) return
+    syncViewportWidth()
     const raf1 = window.requestAnimationFrame(() => {
       recomputePagination()
-      // Double-check after fonts settle
       window.requestAnimationFrame(recomputePagination)
     })
     return () => window.cancelAnimationFrame(raf1)
   }, [
     loadingChapter,
     chapterData?.key,
+    viewportWidth,
     settings.turnMode,
     settings.fontSize,
     settings.lineHeight,
     settings.paragraphGap,
     settings.indentFirstLine,
     settings.fontFamily,
+    syncViewportWidth,
     recomputePagination
   ])
 
   useEffect(() => {
-    const vp = viewportRef.current
-    if (!vp || typeof ResizeObserver === 'undefined') return
-    const obs = new ResizeObserver(() => recomputePagination())
-    obs.observe(vp)
+    const measureEl = viewportMeasureRef.current
+    if (!measureEl || typeof ResizeObserver === 'undefined') return
+    const obs = new ResizeObserver(() => {
+      syncViewportWidth()
+      window.requestAnimationFrame(recomputePagination)
+    })
+    obs.observe(measureEl)
     return () => obs.disconnect()
-  }, [recomputePagination])
+  }, [syncViewportWidth, recomputePagination])
 
   // Restore scroll ratio in scroll mode when switching chapter
   useEffect(() => {
@@ -262,7 +340,9 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
       initialProgress.scrollRatio > 0
     ) {
       window.requestAnimationFrame(() => {
-        sc.scrollTop = Math.round(initialProgress.scrollRatio * Math.max(0, sc.scrollHeight - sc.clientHeight))
+        sc.scrollTop = Math.round(
+          initialProgress.scrollRatio * Math.max(0, sc.scrollHeight - sc.clientHeight)
+        )
       })
     } else {
       sc.scrollTop = 0
@@ -349,7 +429,7 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
     return () => window.removeEventListener('keydown', onKey)
   }, [activeSheet, settings.turnMode, goNextPage, goPrevPage])
 
-  // Touch handlers for native Tomato-style horizontal swipe & 3-zone tap
+  // Touch handlers for Tomato-style horizontal swipe & 3-zone tap
   const handleTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length !== 1) return
     const t = e.touches[0]
@@ -370,7 +450,6 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
     }
     if (touchLockedHorizontalRef.current) {
       setIsDragging(true)
-      // Slight rubber-band resistance at very beginning / end of book
       const atStart = chapterIndex === 0 && pageIndex === 0 && dx > 0
       const atEnd =
         chapterIndex === flatChapters.length - 1 && pageIndex === totalPages - 1 && dx < 0
@@ -400,7 +479,6 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
     setIsDragging(false)
     setDragOffsetX(0)
 
-    // Detect clean tap (not long drag)
     if (!start || !e.changedTouches[0]) return
     const endT = e.changedTouches[0]
     const moveDist = Math.hypot(endT.clientX - start.x, endT.clientY - start.y)
@@ -434,9 +512,7 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
     }
   }
 
-  // Click fallback for mouse/trackpad testing on Mac
   const handleDesktopClick = (e: React.MouseEvent) => {
-    // Avoid double-firing on touch devices
     if ((e.nativeEvent as PointerEvent).pointerType === 'touch') return
     handleZoneTap(e.clientX)
   }
@@ -450,11 +526,12 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
     }
   }
 
-  const stride = viewportWidth + COLUMN_GAP
-  const translateX = -(pageIndex * stride) + dragOffsetX
+  const translateX = -(pageIndex * pageStride) + dragOffsetX
   const bookPct =
     flatChapters.length > 0
-      ? Math.round(((chapterIndex + (pageIndex + 1) / Math.max(1, totalPages)) / flatChapters.length) * 100)
+      ? Math.round(
+          ((chapterIndex + (pageIndex + 1) / Math.max(1, totalPages)) / flatChapters.length) * 100
+        )
       : 0
 
   return (
@@ -462,15 +539,23 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
       style={{ backgroundColor: theme.bg, color: theme.ink }}
       className="relative flex h-full w-full flex-col overflow-hidden select-none transition-colors duration-200"
     >
-      {/* Top Minimalist Header Line (Tomato Style) */}
+      {/* Top Tomato-Style Minimalist Header Line (px-6 = 6% airy margin) */}
       <div
         style={{ color: theme.muted }}
-        className="safe-pt flex shrink-0 items-center justify-between px-5 pb-1.5 text-[11px]"
+        className="safe-pt flex shrink-0 items-center justify-between px-6 pb-2 text-[12px]"
       >
-        <span className="max-w-[75%] truncate">
-          {currentChapterMeta?.title || book.title}
-        </span>
-        <span className="shrink-0 font-mono text-[10px]">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            onBack()
+          }}
+          className="flex max-w-[78%] items-center gap-0.5 text-left active:opacity-60"
+        >
+          <ChevronLeft className="h-3.5 w-3.5 shrink-0 opacity-80" />
+          <span className="truncate">{currentChapterMeta?.title || book.title}</span>
+        </button>
+        <span className="shrink-0 font-mono text-[11px] tabular-nums">
           {chapterIndex + 1}/{flatChapters.length}
         </span>
       </div>
@@ -478,87 +563,100 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
       {/* Reading Canvas */}
       {settings.turnMode === 'paged' ? (
         <div
-          ref={viewportRef}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
           onClick={handleDesktopClick}
-          className="relative mx-5 my-1 min-h-0 flex-1 overflow-hidden"
+          className="relative flex min-h-0 flex-1 px-6 py-1"
         >
-          {loadingChapter ? (
-            <div className="flex h-full items-center justify-center text-xs opacity-50">
-              正在打开章节…
-            </div>
-          ) : (
+          {/* Inner measure box locks exact integer CSS pixel width -> 0.00px column drift */}
+          <div ref={viewportMeasureRef} className="h-full w-full min-w-0">
             <div
-              ref={columnsRef}
-              style={{
-                columnWidth: `${viewportWidth}px`,
-                columnGap: `${COLUMN_GAP}px`,
-                fontSize: `${settings.fontSize}px`,
-                lineHeight: settings.lineHeight,
-                transform: `translate3d(${translateX}px, 0, 0)`,
-                transition: isDragging
-                  ? 'none'
-                  : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)'
-              }}
-              className={`vlr-paged-columns ${FONT_CLASS[settings.fontFamily]}`}
+              style={{ width: `${viewportWidth}px` }}
+              className="mx-auto h-full overflow-hidden"
             >
-              {/* Chapter Title Header on Page 1 */}
-              <h1
-                style={{
-                  fontSize: `${Math.round(settings.fontSize * 1.24)}px`,
-                  marginBottom: `${Math.round(settings.paragraphGap * 1.4)}px`
-                }}
-                className="font-bold leading-snug tracking-tight"
-              >
-                {currentChapterMeta?.title || '未命名章节'}
-              </h1>
-
-              {paragraphs.length === 0 ? (
-                <p className="text-sm opacity-50">本章暂无正文内容。</p>
+              {loadingChapter ? (
+                <div className="flex h-full items-center justify-center text-xs opacity-50">
+                  正在打开章节…
+                </div>
               ) : (
-                paragraphs.map((p, idx) =>
-                  p.kind === 'divider' ? (
-                    <div
-                      key={idx}
-                      style={{ marginBottom: `${settings.paragraphGap}px`, color: theme.muted }}
-                      className="py-2 text-center text-xs tracking-[0.5em]"
-                    >
-                      · · ·
-                    </div>
-                  ) : (
-                    <p
-                      key={idx}
-                      style={{
-                        marginBottom: `${settings.paragraphGap}px`,
-                        textIndent: settings.indentFirstLine ? '2em' : '0'
-                      }}
-                    >
-                      {p.text}
-                    </p>
-                  )
-                )
-              )}
+                <div
+                  ref={columnsRef}
+                  style={{
+                    width: `${viewportWidth}px`,
+                    minWidth: `${viewportWidth}px`,
+                    maxWidth: `${viewportWidth}px`,
+                    columnWidth: `${viewportWidth}px`,
+                    columnGap: `${COLUMN_GAP}px`,
+                    fontSize: `${settings.fontSize}px`,
+                    lineHeight: settings.lineHeight,
+                    transform: `translate3d(${translateX}px, 0, 0)`,
+                    transition: isDragging
+                      ? 'none'
+                      : 'transform 250ms cubic-bezier(0.22, 1, 0.36, 1)'
+                  }}
+                  className={`vlr-paged-columns ${FONT_CLASS[settings.fontFamily]}`}
+                >
+                  {/* Chapter Title Header on Page 1 */}
+                  <h1
+                    style={{
+                      fontSize: `${Math.round(settings.fontSize * 1.22)}px`,
+                      marginBottom: `${Math.round(settings.paragraphGap * 1.35)}px`
+                    }}
+                    className="font-bold leading-snug tracking-tight"
+                  >
+                    {currentChapterMeta?.title || '未命名章节'}
+                  </h1>
 
-              {/* End-of-chapter gentle stamp */}
-              <div
-                style={{ color: theme.muted }}
-                className="pt-4 text-center text-xs"
-              >
-                {chapterIndex < flatChapters.length - 1
-                  ? '— 本章完 · 继续左滑或点右侧进入下一章 —'
-                  : '— 已读到最新章节 —'}
-              </div>
+                  {paragraphs.length === 0 ? (
+                    <p className="text-sm opacity-50">本章暂无正文内容。</p>
+                  ) : (
+                    paragraphs.map((p, idx) =>
+                      p.kind === 'divider' ? (
+                        <div
+                          key={idx}
+                          style={{
+                            marginBottom: `${settings.paragraphGap}px`,
+                            color: theme.muted
+                          }}
+                          className="w-full py-2 text-center text-xs tracking-[0.5em]"
+                        >
+                          · · ·
+                        </div>
+                      ) : (
+                        <p
+                          key={idx}
+                          style={{
+                            marginBottom: `${settings.paragraphGap}px`,
+                            textIndent: settings.indentFirstLine ? '2em' : '0'
+                          }}
+                        >
+                          {p.text}
+                        </p>
+                      )
+                    )
+                  )}
+
+                  {/* Full-width end-of-chapter stamp keeps final column box exact width */}
+                  <div
+                    style={{ color: theme.muted }}
+                    className="w-full pt-4 text-center text-xs"
+                  >
+                    {chapterIndex < flatChapters.length - 1
+                      ? '— 本章完 · 继续左滑或点右侧进入下一章 —'
+                      : '— 已读到最新章节 —'}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </div>
       ) : (
         /* Smooth Vertical Scroll Mode */
         <div
           ref={scrollContainerRef}
           onClick={handleDesktopClick}
-          className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-3"
+          className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-3"
         >
           <div
             style={{
@@ -569,8 +667,8 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
           >
             <h1
               style={{
-                fontSize: `${Math.round(settings.fontSize * 1.26)}px`,
-                marginBottom: `${Math.round(settings.paragraphGap * 1.4)}px`
+                fontSize: `${Math.round(settings.fontSize * 1.24)}px`,
+                marginBottom: `${Math.round(settings.paragraphGap * 1.35)}px`
               }}
               className="font-bold leading-snug"
             >
@@ -626,17 +724,32 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
         </div>
       )}
 
-      {/* Bottom Minimalist Status Footer (Tomato Style) */}
+      {/* Bottom Tomato-Style Minimalist Status Footer */}
       <div
         style={{ color: theme.muted }}
-        className="safe-pb flex shrink-0 items-center justify-between px-5 pt-1.5 text-[10px]"
+        className="safe-pb flex shrink-0 items-center justify-between px-6 pt-2 text-[11px] tabular-nums"
       >
         <span className="font-mono">
-          {settings.turnMode === 'paged' ? `${pageIndex + 1} / ${totalPages}` : '滚动模式'}
+          {settings.turnMode === 'paged' ? `${pageIndex + 1}/${totalPages}` : '滚动模式'}
         </span>
-        <div className="flex items-center gap-3 font-mono">
+        <div className="flex items-center gap-2.5 font-mono">
           <span>全书 {bookPct}%</span>
           <span>{clockText}</span>
+          {batteryPct !== null && (
+            <span
+              title={`电量 ${batteryPct}%`}
+              className="inline-flex items-center"
+              aria-label={`电量 ${batteryPct}%`}
+            >
+              <span className="relative inline-flex h-[10px] w-[19px] items-center rounded-[2.5px] border border-current p-[1px]">
+                <span
+                  style={{ width: `${Math.max(12, batteryPct)}%` }}
+                  className="h-full rounded-[1px] bg-current opacity-85"
+                />
+              </span>
+              <span className="ml-[1px] inline-block h-[4px] w-[1.5px] rounded-r-[1px] bg-current opacity-80" />
+            </span>
+          )}
         </div>
       </div>
 
@@ -862,12 +975,12 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
             }}
             className="safe-pb w-full space-y-4 rounded-t-[28px] border-t px-5 pt-5 shadow-2xl"
           >
-            {/* 4 Tomato Paper Themes */}
+            {/* 5 Tomato Paper Themes */}
             <div>
               <div style={{ color: theme.muted }} className="mb-2 text-[11px] font-semibold">
                 护眼纸色
               </div>
-              <div className="grid grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-5 gap-2">
                 {(Object.keys(PAPER_THEMES) as PaperTheme[]).map((key) => {
                   const p = PAPER_THEMES[key]
                   const active = settings.paperTheme === key
@@ -877,7 +990,7 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
                       type="button"
                       onClick={() => onChangeSettings({ ...settings, paperTheme: key })}
                       style={{ backgroundColor: p.swatch, color: p.ink }}
-                      className={`rounded-2xl border py-2.5 text-[11px] font-semibold transition ${
+                      className={`rounded-2xl border py-2.5 text-[10px] font-semibold transition ${
                         active
                           ? 'border-amber-500 ring-2 ring-amber-400/50'
                           : 'border-black/10'
@@ -890,15 +1003,15 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
               </div>
             </div>
 
-            {/* Font Size & Line Height */}
-            <div className="grid grid-cols-2 gap-3 text-xs">
+            {/* Font Size, Line Height & Paragraph Gap */}
+            <div className="grid grid-cols-3 gap-2 text-xs">
               <div>
                 <div style={{ color: theme.muted }} className="mb-1.5 text-[11px] font-semibold">
-                  字号大小
+                  字号
                 </div>
                 <div
                   style={{ borderColor: theme.hudBorder }}
-                  className="flex items-center justify-between rounded-2xl border px-2 py-1.5"
+                  className="flex items-center justify-between rounded-2xl border px-1.5 py-1.5"
                 >
                   <button
                     type="button"
@@ -908,11 +1021,11 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
                         fontSize: Math.max(15, settings.fontSize - 1)
                       })
                     }
-                    className="rounded-xl p-1.5 active:bg-black/10"
+                    className="rounded-xl p-1 active:bg-black/10"
                   >
-                    <Minus className="h-4 w-4" />
+                    <Minus className="h-3.5 w-3.5" />
                   </button>
-                  <span className="font-mono font-bold">{settings.fontSize}px</span>
+                  <span className="font-mono text-[11px] font-bold">{settings.fontSize}</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -921,20 +1034,20 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
                         fontSize: Math.min(26, settings.fontSize + 1)
                       })
                     }
-                    className="rounded-xl p-1.5 active:bg-black/10"
+                    className="rounded-xl p-1 active:bg-black/10"
                   >
-                    <Plus className="h-4 w-4" />
+                    <Plus className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
 
               <div>
                 <div style={{ color: theme.muted }} className="mb-1.5 text-[11px] font-semibold">
-                  行距呼吸感
+                  行距
                 </div>
                 <div
                   style={{ borderColor: theme.hudBorder }}
-                  className="flex items-center justify-between rounded-2xl border px-2 py-1.5"
+                  className="flex items-center justify-between rounded-2xl border px-1.5 py-1.5"
                 >
                   <button
                     type="button"
@@ -944,11 +1057,13 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
                         lineHeight: Number(Math.max(1.5, settings.lineHeight - 0.1).toFixed(1))
                       })
                     }
-                    className="rounded-xl p-1.5 active:bg-black/10"
+                    className="rounded-xl p-1 active:bg-black/10"
                   >
-                    <Minus className="h-4 w-4" />
+                    <Minus className="h-3.5 w-3.5" />
                   </button>
-                  <span className="font-mono font-bold">{settings.lineHeight.toFixed(1)}</span>
+                  <span className="font-mono text-[11px] font-bold">
+                    {settings.lineHeight.toFixed(1)}
+                  </span>
                   <button
                     type="button"
                     onClick={() =>
@@ -957,15 +1072,51 @@ export const ReaderScreen: React.FC<ReaderScreenProps> = ({
                         lineHeight: Number(Math.min(2.4, settings.lineHeight + 0.1).toFixed(1))
                       })
                     }
-                    className="rounded-xl p-1.5 active:bg-black/10"
+                    className="rounded-xl p-1 active:bg-black/10"
                   >
-                    <Plus className="h-4 w-4" />
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div style={{ color: theme.muted }} className="mb-1.5 text-[11px] font-semibold">
+                  段距
+                </div>
+                <div
+                  style={{ borderColor: theme.hudBorder }}
+                  className="flex items-center justify-between rounded-2xl border px-1.5 py-1.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeSettings({
+                        ...settings,
+                        paragraphGap: Math.max(8, settings.paragraphGap - 2)
+                      })
+                    }
+                    className="rounded-xl p-1 active:bg-black/10"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="font-mono text-[11px] font-bold">{settings.paragraphGap}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeSettings({
+                        ...settings,
+                        paragraphGap: Math.min(30, settings.paragraphGap + 2)
+                      })
+                    }
+                    className="rounded-xl p-1 active:bg-black/10"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
             </div>
 
-            {/* Turn Mode + Font Style + Indent */}
+            {/* Font Style + Indent */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div className="flex items-center gap-1.5">
                 {(

@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { BookshelfScreen } from './components/BookshelfScreen'
 import { DriveConfigModal } from './components/DriveConfigModal'
 import { PAPER_THEMES, ReaderScreen } from './components/ReaderScreen'
 import { syncVerloomFromGoogleDrive } from './services/googleDrive'
+import { applyHotUpdateNow, checkForHotUpdate } from './services/hotUpdate'
 import {
   deleteBookAndCache,
   listAllBooks,
@@ -19,6 +20,7 @@ import type {
   ReaderBook,
   ReaderSettings,
   ReadingProgress,
+  RemoteVersionInfo,
   SyncProgressState
 } from './types/reader'
 
@@ -33,6 +35,13 @@ export const App: React.FC = () => {
   const [syncState, setSyncState] = useState<SyncProgressState | null>(null)
   const [isSyncing, setIsSyncing] = useState(false)
 
+  // Hot Update State
+  const [availableUpdate, setAvailableUpdate] = useState<RemoteVersionInfo | null>(null)
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
+  const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null)
+  const [applyingUpdate, setApplyingUpdate] = useState(false)
+  const lastAutoCheckRef = useRef<number>(0)
+
   const refreshLibrary = useCallback(async () => {
     const [loadedBooks, loadedProg] = await Promise.all([listAllBooks(), listAllProgress()])
     setBooks(loadedBooks)
@@ -42,6 +51,46 @@ export const App: React.FC = () => {
   useEffect(() => {
     void refreshLibrary()
   }, [refreshLibrary])
+
+  const performHotUpdateCheck = useCallback(async (manual: boolean) => {
+    if (!manual) {
+      const now = Date.now()
+      if (now - lastAutoCheckRef.current < 60_000) return
+      lastAutoCheckRef.current = now
+    }
+    if (manual) {
+      setCheckingUpdate(true)
+      setUpdateStatusMsg(null)
+    }
+    const res = await checkForHotUpdate()
+    if (res.hasUpdate && res.remote) {
+      setAvailableUpdate(res.remote)
+      if (manual) setUpdateStatusMsg(`发现新版本 v${res.remote.version}`)
+    } else if (manual) {
+      setAvailableUpdate(null)
+      setUpdateStatusMsg(res.error || '当前已是最新版本，无需更新')
+    }
+    if (manual) {
+      setCheckingUpdate(false)
+    }
+  }, [])
+
+  // Silent hot-update check on startup & when returning to the app
+  useEffect(() => {
+    void performHotUpdateCheck(false)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void performHotUpdateCheck(false)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [performHotUpdateCheck])
+
+  const handleApplyHotUpdate = useCallback(async () => {
+    setApplyingUpdate(true)
+    await applyHotUpdateNow()
+  }, [])
 
   // Keep mobile status bar theme-color seamlessly blended with bookshelf / reading paper
   useEffect(() => {
@@ -168,6 +217,9 @@ export const App: React.FC = () => {
           driveConfig={driveConfig}
           syncState={syncState}
           isSyncing={isSyncing}
+          availableUpdate={availableUpdate}
+          applyingUpdate={applyingUpdate}
+          onApplyHotUpdate={() => void handleApplyHotUpdate()}
           onOpenBook={(book) => setActiveBookUid(book.bookUid)}
           onTriggerDriveSync={() => void runDriveSync()}
           onOpenDriveConfig={() => setDriveModalOpen(true)}
@@ -179,6 +231,12 @@ export const App: React.FC = () => {
       <DriveConfigModal
         open={driveModalOpen}
         config={driveConfig}
+        availableUpdate={availableUpdate}
+        checkingUpdate={checkingUpdate}
+        updateStatusMsg={updateStatusMsg}
+        applyingUpdate={applyingUpdate}
+        onCheckUpdate={() => void performHotUpdateCheck(true)}
+        onApplyHotUpdate={() => void handleApplyHotUpdate()}
         onSave={handleSaveDriveConfig}
         onClose={() => setDriveModalOpen(false)}
       />

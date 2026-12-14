@@ -9,13 +9,16 @@ import {
   Play,
   RefreshCw,
   Settings2,
+  Sparkles,
   Trash2,
   WifiOff
 } from 'lucide-react'
+import { APP_VERSION } from '../services/hotUpdate'
 import type {
   DriveSyncConfig,
   ReaderBook,
   ReadingProgress,
+  RemoteVersionInfo,
   SyncProgressState
 } from '../types/reader'
 import { formatWordCount } from '../utils/markdown'
@@ -26,6 +29,9 @@ interface BookshelfScreenProps {
   driveConfig: DriveSyncConfig
   syncState: SyncProgressState | null
   isSyncing: boolean
+  availableUpdate: RemoteVersionInfo | null
+  applyingUpdate: boolean
+  onApplyHotUpdate: () => void
   onOpenBook: (book: ReaderBook) => void
   onTriggerDriveSync: () => void
   onOpenDriveConfig: () => void
@@ -55,6 +61,9 @@ export const BookshelfScreen: React.FC<BookshelfScreenProps> = ({
   driveConfig,
   syncState,
   isSyncing,
+  availableUpdate,
+  applyingUpdate,
+  onApplyHotUpdate,
   onOpenBook,
   onTriggerDriveSync,
   onOpenDriveConfig,
@@ -64,7 +73,6 @@ export const BookshelfScreen: React.FC<BookshelfScreenProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [manageMode, setManageMode] = useState(false)
 
-  // Sort books by last read time, falling back to last synced time
   const sortedBooks = [...books].sort((a, b) => {
     const tA = new Date(progressMap[a.bookUid]?.lastReadAt || a.lastSyncedAt).getTime()
     const tB = new Date(progressMap[b.bookUid]?.lastReadAt || b.lastSyncedAt).getTime()
@@ -88,7 +96,6 @@ export const BookshelfScreen: React.FC<BookshelfScreenProps> = ({
 
   return (
     <div className="flex h-full flex-col bg-[#F4F2EE] text-[#18191C]">
-      {/* Hidden local file importer (.zip / .txt / .md) */}
       <input
         ref={fileInputRef}
         type="file"
@@ -121,7 +128,7 @@ export const BookshelfScreen: React.FC<BookshelfScreenProps> = ({
             <div className="flex items-baseline gap-1.5">
               <h1 className="text-base font-bold tracking-tight text-slate-900">叙事经纬</h1>
               <span className="rounded-full bg-[#18191C] px-2 py-0.5 text-[9px] font-semibold text-amber-300">
-                随身读
+                v{APP_VERSION}
               </span>
             </div>
             <p className="text-[10px] text-slate-400">
@@ -150,13 +157,41 @@ export const BookshelfScreen: React.FC<BookshelfScreenProps> = ({
           <button
             type="button"
             onClick={onOpenDriveConfig}
-            title="配置 Google Drive 只读同步"
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-black/5 bg-white text-slate-600 shadow-xs active:bg-slate-100"
+            title="同步配置与热更新中心"
+            className="relative flex h-9 w-9 items-center justify-center rounded-full border border-black/5 bg-white text-slate-600 shadow-xs active:bg-slate-100"
           >
             <Settings2 className="h-4 w-4" />
+            {availableUpdate && (
+              <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-white" />
+            )}
           </button>
         </div>
       </header>
+
+      {/* One-Tap Hot Update Banner */}
+      {availableUpdate && (
+        <div className="mx-5 mb-3 shrink-0">
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-300/90 bg-amber-50 px-3.5 py-2.5 shadow-xs">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                <span>发现新版本 v{availableUpdate.version}</span>
+              </div>
+              <p className="mt-0.5 truncate text-[11px] text-amber-800/80">
+                {availableUpdate.notes || '保留本地书架与登录状态，免重装一键热更新'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={applyingUpdate}
+              onClick={onApplyHotUpdate}
+              className="shrink-0 rounded-full bg-[#18191C] px-3 py-1.5 text-[11px] font-bold text-amber-300 active:scale-95 disabled:opacity-60"
+            >
+              {applyingUpdate ? '更新中…' : '立即热更'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Live Sync Progress Banner */}
       {syncState && (
@@ -194,7 +229,6 @@ export const BookshelfScreen: React.FC<BookshelfScreenProps> = ({
       {/* Main Scrollable Shelf Content */}
       <main className="no-scrollbar flex-1 overflow-y-auto px-5 pb-24">
         {books.length === 0 ? (
-          /* Clean Empty Onboarding State */
           <div className="mt-6 space-y-4">
             <div className="rounded-[28px] border border-black/5 bg-white p-6 text-center shadow-sm">
               <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-3xl bg-amber-50 text-amber-600">
@@ -202,7 +236,11 @@ export const BookshelfScreen: React.FC<BookshelfScreenProps> = ({
               </div>
               <h2 className="text-base font-bold text-slate-900">把电脑里的稿子装进口袋</h2>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-                连上 Google Drive 后，一键把 <code className="rounded bg-[#F4F2EE] px-1.5 py-0.5 font-mono text-[11px]">VerloomSync</code> 里的全部作品拉到手机本地缓存，断网也能顺滑左右翻页读。
+                连上 Google Drive 后，一键把{' '}
+                <code className="rounded bg-[#F4F2EE] px-1.5 py-0.5 font-mono text-[11px]">
+                  VerloomSync
+                </code>{' '}
+                里的全部作品拉到手机本地缓存，断网也能顺滑左右翻页读。
               </p>
 
               <div className="mt-6 space-y-2.5">
@@ -355,7 +393,6 @@ export const BookshelfScreen: React.FC<BookshelfScreenProps> = ({
                         </div>
                       )}
 
-                      {/* Source micro-badge */}
                       <span className="absolute bottom-1.5 right-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[8px] font-semibold text-white backdrop-blur-xs">
                         {book.source === 'drive' ? '云盘' : '本地'}
                       </span>

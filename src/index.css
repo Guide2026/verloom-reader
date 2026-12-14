@@ -32,15 +32,21 @@
   scrollbar-width: none;
 }
 
-/* Smooth Tomato-style paginated multi-column text flow */
+/* Drift-free Tomato-style paginated multi-column text flow */
 .vlr-paged-columns {
   height: 100%;
+  box-sizing: border-box;
   column-fill: auto;
   will-change: transform;
 }
 
+.vlr-paged-columns h1,
 .vlr-paged-columns p {
+  box-sizing: border-box;
   margin-top: 0;
+  padding-left: 1px;
+  padding-right: 1px;
+  overflow-wrap: anywhere;
   word-break: break-word;
   text-align: justify;
   text-justify: inter-ideograph;

@@ -1,6 +1,7 @@
 {
   "name": "verloom-reader",
-  "version": "1.0.0",
+  "version": "1.1.0",
+  "releaseNotes": "修复翻页右侧文字裁切、升级番茄同款羊皮纸色与边距、新增一键热更新（免重装）",
   "private": true,
   "type": "module",
   "scripts": {

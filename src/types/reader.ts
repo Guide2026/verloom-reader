@@ -1,4 +1,4 @@
-export type PaperTheme = 'tomato' | 'white' | 'sage' | 'midnight'
+export type PaperTheme = 'tomato' | 'cream' | 'white' | 'sage' | 'midnight'
 export type TurnMode = 'paged' | 'scroll'
 export type FontFamilyPreset = 'sans' | 'serif' | 'kai'
 
@@ -78,4 +78,11 @@ export interface SyncProgressState {
   message: string
   current: number
   total: number
+}
+
+export interface RemoteVersionInfo {
+  version: string
+  buildId: string
+  builtAt: string
+  notes?: string
 }
